@@ -27,7 +27,7 @@ The Vite output is `client/dist`. The checked-in production configuration points
 
 For that self-hosted configuration without shell-specific environment syntax, run `npm run build:local`, then `npm start`. `npm run build:demo` produces the frontend used by the separate synthetic demonstration.
 
-`PORT` selects the Node server port. Set `HOST=127.0.0.1` to bind it only to loopback during local testing.
+`PORT` selects the Node server port. Set `HOST=127.0.0.1` to bind it only to loopback during local testing. `EWS_DATA_DIR` moves the server's database to another folder.
 
 Relevant build-time settings:
 

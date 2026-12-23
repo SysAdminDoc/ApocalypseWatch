@@ -4,6 +4,12 @@ All notable changes to ApocalypseWatch will be documented in this file.
 
 The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to semantic versioning.
 
+## Unreleased
+
+### Fixed
+
+- A single malformed compressed request could shut the server down. It no longer reads request bodies at all, and the affected parser is updated (CVE-2026-111181).
+
 ## v0.2.3 (2026-09-12)
 
 ### Changed

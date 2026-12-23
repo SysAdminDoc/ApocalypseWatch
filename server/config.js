@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
-const DATA_DIR = path.join(ROOT_DIR, "data");
+const DATA_DIR = process.env.EWS_DATA_DIR ? path.resolve(process.env.EWS_DATA_DIR) : path.join(ROOT_DIR, "data");
 const CONFIG_DIR = path.join(ROOT_DIR, "config");
 const DB_PATH = path.join(DATA_DIR, "ews.sqlite");
 const SCHEMA_PATH = path.join(ROOT_DIR, "schema.sql");

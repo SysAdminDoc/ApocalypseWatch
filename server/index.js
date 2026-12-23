@@ -1,3 +1,5 @@
+require("./env").loadEnvFile();
+
 const fs = require("node:fs");
 const path = require("node:path");
 const express = require("express");
@@ -6,7 +8,6 @@ const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 const pinoHttp = require("pino-http");
 const logger = require("./logger");
-const { loadEnvFile } = require("./env");
 const { CLIENT_DIST_DIR, readWatchlist } = require("./config");
 const {
   initDb,
@@ -25,8 +26,6 @@ const { maybeSendEmergencyLevelTelegramAlert } = require("./telegram-alert");
 const { maybeSendEmergencyLevelDiscordAlert } = require("./discord-alert");
 const { maybeSendEmergencyLevelNtfyAlert } = require("./ntfy-alert");
 const { buildEmergencyRssFeedXml, maybeRecordEmergencyLevelRssItem } = require("./rss-feed");
-
-loadEnvFile();
 
 const app = express();
 const PORT = Number(process.env.PORT || 3030);
@@ -64,7 +63,6 @@ app.use(
     legacyHeaders: false,
   })
 );
-app.use(express.json());
 app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === "/api/health" } }));
 
 function loadPersistedDashboardSnapshot() {
@@ -392,8 +390,8 @@ async function start() {
   const hadPersistedSnapshot = dashboardSnapshotManager.hasSnapshot();
   const initialSnapshot = await dashboardSnapshotManager.ensureReady();
 
-  app.listen(PORT, process.env.HOST, () => {
-    logger.info(`ApocalypseWatch server listening on http://localhost:${PORT}`);
+  const server = app.listen(PORT, process.env.HOST, () => {
+    logger.info(`ApocalypseWatch server listening on http://localhost:${server.address().port}`);
   });
 
   if (initialSnapshot.mode === "demo") {
