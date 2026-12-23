@@ -36,7 +36,7 @@ Before sharing, inspect the packet. It includes the page URL and configured snap
 
 The sensitivity slider previews a different sigma threshold against the loaded data. It doesn't reconfigure collection, change the provider's model or send a notification. Reset it to return to the production threshold supplied by the snapshot.
 
-The local model's default threshold is 7σ, with lower bands beginning at 1.75σ, 3.5σ and 5.25σ. A provider's explicitly supplied level stays authoritative in the main dial.
+The local server measures how many jets the count is above expected. Level 5 starts at the largest such excess of the past year, and Levels 1 to 4 are equal quarters below it. With under 90 days of history the scale is provisional, and its top never drops below seven standard deviations. A provider's explicitly supplied level stays authoritative in the main dial.
 
 ## Themes and compact display
 

@@ -45,10 +45,12 @@ function buildConcurrentSummary() {
     (record) => Date.parse(record.sampledAt) >= lowerBound && record.modelReady,
   );
   const dailyPeaks = new Map();
+  const dailyLevels = new Map();
 
   for (const record of recentRecords) {
     const day = record.sampledAt.slice(0, 10);
-    dailyPeaks.set(day, Math.max(dailyPeaks.get(day) ?? -Infinity, record.sigmaShift));
+    dailyPeaks.set(day, Math.max(dailyPeaks.get(day) ?? -Infinity, record.excess));
+    dailyLevels.set(day, Math.max(dailyLevels.get(day) ?? 1, record.emergencyLevel));
   }
 
   const sortedDailyPeaks = Array.from(dailyPeaks.entries()).sort((left, right) => right[1] - left[1]);
@@ -58,10 +60,8 @@ function buildConcurrentSummary() {
     sampleCount: recentRecords.length,
     windowStart: recentRecords[0]?.sampledAt ?? null,
     windowEnd: recentRecords[recentRecords.length - 1]?.sampledAt ?? null,
-    alarmSigmaThreshold: context.alarmSigmaThreshold,
-    redDaysAtThreshold: Array.from(dailyPeaks.values()).filter(
-      (value) => value >= context.alarmSigmaThreshold,
-    ).length,
+    alarmExcessThreshold: recentRecords[recentRecords.length - 1]?.alarmExcessThreshold ?? null,
+    daysAtLevel5: Array.from(dailyLevels.values()).filter((level) => level === 5).length,
     topDailyPeaks: sortedDailyPeaks.slice(0, 10),
   };
 }

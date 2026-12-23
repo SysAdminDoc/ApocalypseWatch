@@ -6,6 +6,8 @@ const {
   computeEmergencyLevel,
   computeGaugeValue,
   computeBaselineSignal,
+  buildConcurrentPredictionContext,
+  computeConcurrentPredictionModel,
   compactArchiveSeries,
   encodeRuns,
 } = require("./dashboard");
@@ -111,17 +113,88 @@ describe("computeBaselineSignal", () => {
     assert.equal(result.alertLevel, "normal");
   });
 
-  it("computes correct sigma shift", () => {
-    const result = computeBaselineSignal(100, 80, 10, 7);
+  it("computes the excess and correct sigma shift", () => {
+    const result = computeBaselineSignal(100, 80, 10, 70);
+    assert.equal(result.excess, 20);
     assert.equal(result.sigmaShift, 2);
     assert.equal(result.alertLevel, "normal");
   });
 
-  it("triggers alarm at threshold", () => {
-    const result = computeBaselineSignal(150, 80, 10, 7);
+  it("triggers alarm when the excess reaches the threshold", () => {
+    const result = computeBaselineSignal(150, 80, 10, 70);
     assert.equal(result.sigmaShift, 7);
     assert.equal(result.alertLevel, "alarm");
     assert.equal(result.emergencyLevel, 5);
+  });
+});
+
+function buildRows(startIso, days, countAt) {
+  const startMs = Date.parse(startIso);
+  return Array.from({ length: days * 48 }, (_, index) => {
+    const sampledAt = new Date(startMs + index * 1_800_000).toISOString();
+    return { sampledAt, concurrentCount: countAt(sampledAt) };
+  });
+}
+
+describe("slots beside midnight", () => {
+  // Saturday 2026-01-10 is inflated and every other day is flat.
+  const countAt = (sampledAt) => (sampledAt.startsWith("2026-01-10") ? 1000 : 500);
+
+  it("reads the earlier neighbor of slot 0 from the previous weekday", () => {
+    const context = buildConcurrentPredictionContext(buildRows("2025-12-14T00:00:00Z", 28, countAt));
+    const sundayMidnight = computeConcurrentPredictionModel("2026-01-11T00:00:00.000Z", 500, context);
+    assert.ok(sundayMidnight.timeOfWeekExpected > 600, `expected ${sundayMidnight.timeOfWeekExpected}`);
+  });
+
+  it("reads the later neighbor of slot 47 from the next weekday", () => {
+    const rows = buildRows("2025-12-14T00:00:00Z", 34, countAt).slice(0, -1);
+    const context = buildConcurrentPredictionContext(rows);
+    const fridayNight = computeConcurrentPredictionModel("2026-01-16T23:30:00.000Z", 500, context);
+    assert.ok(fridayNight.timeOfWeekExpected > 600, `expected ${fridayNight.timeOfWeekExpected}`);
+  });
+});
+
+describe("excess level scale", () => {
+  const spikes = {
+    "2025-03-01T12:00:00.000Z": 540, // day 60, still provisional
+    "2025-05-10T12:00:00.000Z": 700, // day 130, the largest so far
+    "2025-07-19T12:00:00.000Z": 650, // day 200, three quarters of it
+    "2026-06-01T12:00:00.000Z": 640, // day 517, after the largest one is over a year old
+  };
+  const rows = buildRows("2024-12-31T00:00:00Z", 520, (sampledAt) => spikes[sampledAt] ?? 500);
+  const context = buildConcurrentPredictionContext(rows);
+  const at = (sampledAt) => context.bySampledAt.get(sampledAt);
+
+  it("marks the scale provisional and holds its top up below 90 days of history", () => {
+    const early = at("2025-03-01T12:00:00.000Z");
+    assert.equal(early.scaleProvisional, true);
+    assert.equal(early.alarmExcessThreshold, 56);
+    assert.equal(early.emergencyLevel, 3);
+    assert.equal(at("2025-05-10T12:00:00.000Z").scaleProvisional, false);
+  });
+
+  it("gives Level 5 to an excess above every earlier one", () => {
+    const largest = at("2025-05-10T12:00:00.000Z");
+    assert.equal(largest.emergencyLevel, 5);
+    assert.ok(largest.alarmExcessThreshold < 60, `threshold ${largest.alarmExcessThreshold}`);
+  });
+
+  it("splits Levels 1 to 4 into quarters below the past year's largest excess", () => {
+    const smaller = at("2025-07-19T12:00:00.000Z");
+    assert.ok(Math.abs(smaller.alarmExcessThreshold - 200) < 1, `threshold ${smaller.alarmExcessThreshold}`);
+    assert.equal(smaller.emergencyLevel, 4);
+    assert.equal(at("2025-09-01T12:00:00.000Z").emergencyLevel, 1);
+  });
+
+  it("forgets an excess after 365 days", () => {
+    const later = at("2026-06-01T12:00:00.000Z");
+    assert.ok(Math.abs(later.alarmExcessThreshold - 150) < 1, `threshold ${later.alarmExcessThreshold}`);
+  });
+
+  it("never judges a sample against later ones", () => {
+    const cut = rows.findIndex((row) => row.sampledAt === "2025-05-10T12:00:00.000Z") + 1;
+    const truncated = buildConcurrentPredictionContext(rows.slice(0, cut));
+    assert.deepEqual(truncated.records.at(-1), at("2025-05-10T12:00:00.000Z"));
   });
 });
 

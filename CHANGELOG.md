@@ -6,8 +6,13 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ## Unreleased
 
+### Changed
+
+- The local server's Level 5 now means the count is further above expected than at any time in the past year, so it fires about once a year instead of on a self-adjusting sigma threshold. Until there are 90 days of history the scale is marked provisional.
+
 ### Fixed
 
+- Readings around midnight UTC no longer borrow history from the wrong day of the week.
 - A single malformed compressed request could shut the server down. It no longer reads request bodies at all, and the affected parser is updated (CVE-2026-111181).
 
 ## v0.2.3 (2026-09-12)

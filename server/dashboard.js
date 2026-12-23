@@ -27,8 +27,10 @@ const CONCURRENT_WEEKDAY_SLOT_NEIGHBOR_WEIGHT = 1;
 const CONCURRENT_WEEKDAY_SHRINKAGE = 2;
 const CONCURRENT_MIN_HISTORY_SAMPLES = 7 * 48;
 const CONCURRENT_MIN_STD_DEV = 8;
-const MIN_ALARM_SIGMA_THRESHOLD = 4;
-const DEFAULT_ALARM_SIGMA_THRESHOLD = 7;
+const SCALE_LOOKBACK_DAYS = 365;
+const SCALE_MIN_HISTORY_DAYS = 90;
+const MIN_ALARM_EXCESS = 32;
+const PROVISIONAL_ALARM_STD_DEVS = 7;
 const ARCHIVE_DECIMAL_PLACES = 2;
 
 function mean(values) {
@@ -52,44 +54,46 @@ function weightedMean(components) {
   return activeComponents.reduce((total, component) => total + component.weight * component.value, 0) / totalWeight;
 }
 
-function computeAlertLevel(sigmaShift, alarmSigmaThreshold) {
-  const elevatedSigmaThreshold = Math.max(1.5, alarmSigmaThreshold / 2);
-  if (sigmaShift >= alarmSigmaThreshold) {
+// The level scale works on the excess: how many aircraft the count is above the expected one.
+function computeAlertLevel(excess, alarmThreshold) {
+  const elevatedThreshold = Math.max(1.5, alarmThreshold / 2);
+  if (excess >= alarmThreshold) {
     return "alarm";
   }
 
-  if (sigmaShift >= elevatedSigmaThreshold) {
+  if (excess >= elevatedThreshold) {
     return "elevated";
   }
 
   return "normal";
 }
 
-function computeGaugeValue(sigmaShift, alarmSigmaThreshold) {
-  if (!alarmSigmaThreshold) {
+function computeGaugeValue(excess, alarmThreshold) {
+  if (!alarmThreshold) {
     return 0;
   }
 
-  const clampedShift = Math.max(0, Math.min(alarmSigmaThreshold, sigmaShift));
-  return Math.max(0, Math.min(1, clampedShift / alarmSigmaThreshold));
+  const clampedExcess = Math.max(0, Math.min(alarmThreshold, excess));
+  return Math.max(0, Math.min(1, clampedExcess / alarmThreshold));
 }
 
-function computeEmergencyLevel(sigmaShift, alarmSigmaThreshold) {
-  const normalizedSigma = Math.max(0, Number(sigmaShift || 0));
-  if (!alarmSigmaThreshold) {
+function computeEmergencyLevel(excess, alarmThreshold) {
+  const normalizedExcess = Math.max(0, Number(excess || 0));
+  if (!alarmThreshold) {
     return 1;
   }
 
-  if (normalizedSigma >= alarmSigmaThreshold) {
+  if (normalizedExcess >= alarmThreshold) {
     return 5;
   }
 
-  return Math.min(4, Math.max(1, Math.floor((normalizedSigma / alarmSigmaThreshold) * 4) + 1));
+  return Math.min(4, Math.max(1, Math.floor((normalizedExcess / alarmThreshold) * 4) + 1));
 }
 
-function computeBaselineSignal(currentValue, baselineMean, baselineStdDev, alarmSigmaThreshold) {
+function computeBaselineSignal(currentValue, baselineMean, baselineStdDev, alarmExcessThreshold) {
   if (!baselineStdDev) {
     return {
+      excess: 0,
       sigmaShift: 0,
       gaugeValue: 0,
       alertLevel: "normal",
@@ -97,12 +101,48 @@ function computeBaselineSignal(currentValue, baselineMean, baselineStdDev, alarm
     };
   }
 
-  const sigmaShift = (currentValue - baselineMean) / baselineStdDev;
+  const excess = currentValue - baselineMean;
   return {
-    sigmaShift,
-    gaugeValue: computeGaugeValue(sigmaShift, alarmSigmaThreshold),
-    alertLevel: computeAlertLevel(sigmaShift, alarmSigmaThreshold),
-    emergencyLevel: computeEmergencyLevel(sigmaShift, alarmSigmaThreshold),
+    excess,
+    sigmaShift: excess / baselineStdDev,
+    gaugeValue: computeGaugeValue(excess, alarmExcessThreshold),
+    alertLevel: computeAlertLevel(excess, alarmExcessThreshold),
+    emergencyLevel: computeEmergencyLevel(excess, alarmExcessThreshold),
+  };
+}
+
+// Level 5 means the excess beats the largest one of the past year. Only samples already added count,
+// so a reading is never judged against itself or anything later.
+function createExcessScale() {
+  const sampleTimes = [];
+  const peaks = []; // Falling excesses in time order, so the first entry is the window's largest.
+
+  return {
+    add(timestampMs, excess) {
+      sampleTimes.push({ timestampMs });
+      while (peaks.length && peaks[peaks.length - 1].excess <= excess) {
+        peaks.pop();
+      }
+      peaks.push({ timestampMs, excess });
+    },
+    read(referenceTimestampMs, standardDeviation) {
+      const cutoffTimestampMs = referenceTimestampMs - SCALE_LOOKBACK_DAYS * DAY_MS;
+      trimHistoryQueue(sampleTimes, cutoffTimestampMs);
+      trimHistoryQueue(peaks, cutoffTimestampMs);
+
+      const scaleHistoryDays = sampleTimes.length / 48;
+      const scaleProvisional = scaleHistoryDays < SCALE_MIN_HISTORY_DAYS;
+      return {
+        alarmExcessThreshold: Math.max(
+          MIN_ALARM_EXCESS,
+          peaks[0]?.excess ?? 0,
+          // A short history sets new highs every few days, so hold the top of the scale up until it fills.
+          scaleProvisional ? PROVISIONAL_ALARM_STD_DEVS * standardDeviation : 0,
+        ),
+        scaleHistoryDays,
+        scaleProvisional,
+      };
+    },
   };
 }
 
@@ -209,8 +249,12 @@ function getWeekdayFromIso(referenceIso) {
   return new Date(referenceIso).getUTCDay();
 }
 
-function getNeighborSlots(slot) {
-  return [normalizeSlot(slot - 1), normalizeSlot(slot), normalizeSlot(slot + 1)];
+// Across midnight the neighboring slot belongs to the day before or after.
+function getNeighborSlots(slot, weekday) {
+  return [-1, 0, 1].map((offset) => ({
+    slot: normalizeSlot(slot + offset),
+    weekday: (weekday + Math.floor((slot + offset) / 48) + 7) % 7,
+  }));
 }
 
 function trimHistoryQueue(queue, cutoffTimestampMs) {
@@ -312,12 +356,12 @@ function buildNeighborhoodScale(entriesBySlot, referenceTimestampMs, halfLifeDay
   ]);
 }
 
-function trimRelevantHistories(state, weekday, slot, cutoffTimestampMs) {
-  for (const neighborSlot of getNeighborSlots(slot)) {
-    trimHistoryQueue(state.slotHistory[neighborSlot], cutoffTimestampMs);
-    trimHistoryQueue(state.slotResidualHistory[neighborSlot], cutoffTimestampMs);
-    trimHistoryQueue(state.weekdaySlotHistory[weekday][neighborSlot], cutoffTimestampMs);
-    trimHistoryQueue(state.weekdaySlotResidualHistory[weekday][neighborSlot], cutoffTimestampMs);
+function trimRelevantHistories(state, neighborSlots, cutoffTimestampMs) {
+  for (const neighbor of neighborSlots) {
+    trimHistoryQueue(state.slotHistory[neighbor.slot], cutoffTimestampMs);
+    trimHistoryQueue(state.slotResidualHistory[neighbor.slot], cutoffTimestampMs);
+    trimHistoryQueue(state.weekdaySlotHistory[neighbor.weekday][neighbor.slot], cutoffTimestampMs);
+    trimHistoryQueue(state.weekdaySlotResidualHistory[neighbor.weekday][neighbor.slot], cutoffTimestampMs);
   }
 }
 
@@ -343,16 +387,16 @@ function buildConcurrentPredictionFromState(referenceIso, concurrentCount, state
   const slot = getSlotFromIso(canonicalReferenceIso);
   const weekday = getWeekdayFromIso(canonicalReferenceIso);
   const cutoffTimestampMs = referenceTimestampMs - CONCURRENT_LOOKBACK_DAYS * DAY_MS;
-  trimRelevantHistories(state, weekday, slot, cutoffTimestampMs);
+  const neighborSlots = getNeighborSlots(slot, weekday);
+  trimRelevantHistories(state, neighborSlots, cutoffTimestampMs);
 
-  const neighborSlots = getNeighborSlots(slot);
-  const slotCountHistories = neighborSlots.map((neighborSlot) => state.slotHistory[neighborSlot]);
+  const slotCountHistories = neighborSlots.map((neighbor) => state.slotHistory[neighbor.slot]);
   const weekdaySlotCountHistories = neighborSlots.map(
-    (neighborSlot) => state.weekdaySlotHistory[weekday][neighborSlot],
+    (neighbor) => state.weekdaySlotHistory[neighbor.weekday][neighbor.slot],
   );
-  const slotResidualHistories = neighborSlots.map((neighborSlot) => state.slotResidualHistory[neighborSlot]);
+  const slotResidualHistories = neighborSlots.map((neighbor) => state.slotResidualHistory[neighbor.slot]);
   const weekdaySlotResidualHistories = neighborSlots.map(
-    (neighborSlot) => state.weekdaySlotResidualHistory[weekday][neighborSlot],
+    (neighbor) => state.weekdaySlotResidualHistory[neighbor.weekday][neighbor.slot],
   );
 
   const timeOfDayComponent = buildNeighborhoodValue(
@@ -446,38 +490,6 @@ function buildConcurrentPredictionFromState(referenceIso, concurrentCount, state
   };
 }
 
-function calibrateConcurrentAlarmThreshold(records) {
-  if (!records.length) {
-    return DEFAULT_ALARM_SIGMA_THRESHOLD;
-  }
-
-  const latestTimestamp = Date.parse(records[records.length - 1].sampledAt);
-  const lowerBound = latestTimestamp - 365 * DAY_MS;
-  const dailyPeaks = new Map();
-
-  for (const record of records) {
-    const sampledAtMs = Date.parse(record.sampledAt);
-    if (!Number.isFinite(sampledAtMs) || sampledAtMs < lowerBound || !record.modelReady) {
-      continue;
-    }
-
-    const day = record.sampledAt.slice(0, 10);
-    dailyPeaks.set(day, Math.max(dailyPeaks.get(day) ?? -Infinity, record.sigmaShift));
-  }
-
-  const sortedPeaks = Array.from(dailyPeaks.values()).sort((left, right) => right - left);
-  if (!sortedPeaks.length) {
-    return DEFAULT_ALARM_SIGMA_THRESHOLD;
-  }
-
-  if (sortedPeaks.length === 1) {
-    return Math.max(MIN_ALARM_SIGMA_THRESHOLD, Math.ceil(sortedPeaks[0] * 10) / 10);
-  }
-
-  const secondHighestPeak = sortedPeaks[1];
-  return Math.max(MIN_ALARM_SIGMA_THRESHOLD, Math.ceil((secondHighestPeak + 0.05) * 10) / 10);
-}
-
 function buildConcurrentPredictionContext(rows) {
   const normalizedRows = rows.map((row) => ({
     sampledAt: row.sampledAt,
@@ -489,19 +501,27 @@ function buildConcurrentPredictionContext(rows) {
     slotResidualHistory: Array.from({ length: 48 }, () => []),
     weekdaySlotResidualHistory: Array.from({ length: 7 }, () => Array.from({ length: 48 }, () => [])),
     historySampleCount: 0,
-    alarmSigmaThreshold: DEFAULT_ALARM_SIGMA_THRESHOLD,
+    scale: createExcessScale(),
   };
-  const provisionalRecords = [];
+  const records = [];
 
   for (const row of normalizedRows) {
     const prediction = buildConcurrentPredictionFromState(row.sampledAt, row.concurrentCount, state);
-    provisionalRecords.push({
+    const timestampMs = Date.parse(row.sampledAt);
+    const scale = state.scale.read(timestampMs, prediction.expectedConcurrentStdDev);
+    records.push({
       sampledAt: row.sampledAt,
       concurrentCount: row.concurrentCount,
       ...prediction,
+      ...scale,
+      ...computeBaselineSignal(
+        row.concurrentCount,
+        prediction.expectedConcurrentCount,
+        prediction.expectedConcurrentStdDev,
+        scale.alarmExcessThreshold,
+      ),
     });
 
-    const timestampMs = Date.parse(row.sampledAt);
     const historyEntry = {
       timestampMs,
       count: row.concurrentCount,
@@ -516,30 +536,15 @@ function buildConcurrentPredictionContext(rows) {
       };
       state.slotResidualHistory[prediction.slot].push(residualEntry);
       state.weekdaySlotResidualHistory[prediction.weekday][prediction.slot].push(residualEntry);
+      state.scale.add(timestampMs, prediction.divergence);
     }
 
     state.historySampleCount += 1;
   }
 
-  const alarmSigmaThreshold = calibrateConcurrentAlarmThreshold(provisionalRecords);
-  state.alarmSigmaThreshold = alarmSigmaThreshold;
-  const elevatedSigmaThreshold = Math.max(1.5, alarmSigmaThreshold / 2);
-  const records = provisionalRecords.map((record) => ({
-    ...record,
-    ...computeBaselineSignal(
-      Number(record.concurrentCount || 0),
-      Number(record.expectedConcurrentCount || 0),
-      Number(record.expectedConcurrentStdDev || CONCURRENT_MIN_STD_DEV),
-      alarmSigmaThreshold,
-    ),
-  }));
-  const bySampledAt = new Map(records.map((record) => [record.sampledAt, record]));
-
   return {
     records,
-    bySampledAt,
-    alarmSigmaThreshold,
-    elevatedSigmaThreshold,
+    bySampledAt: new Map(records.map((record) => [record.sampledAt, record])),
     state,
   };
 }
@@ -578,7 +583,7 @@ function computeConcurrentPredictionModel(referenceIso, concurrentCount, concurr
       resolvedConcurrentCount,
       Number(referenceRecord.expectedConcurrentCount || 0),
       Number(referenceRecord.expectedConcurrentStdDev || CONCURRENT_MIN_STD_DEV),
-      context.alarmSigmaThreshold,
+      referenceRecord.alarmExcessThreshold,
     );
 
     return {
@@ -589,24 +594,25 @@ function computeConcurrentPredictionModel(referenceIso, concurrentCount, concurr
       gaugeValue: compositeSignal.gaugeValue,
       alertLevel: compositeSignal.alertLevel,
       emergencyLevel: compositeSignal.emergencyLevel,
-      alarmSigmaThreshold: context.alarmSigmaThreshold,
-      elevatedSigmaThreshold: context.elevatedSigmaThreshold,
       compositeSignal,
     };
   }
 
   const prediction = buildConcurrentPredictionFromState(referenceIso, concurrentCount, context.state);
+  const scale = context.state.scale.read(
+    Date.parse(prediction.canonicalReferenceIso),
+    prediction.expectedConcurrentStdDev,
+  );
   const compositeSignal = computeBaselineSignal(
     Number(concurrentCount || 0),
     Number(prediction.expectedConcurrentCount || 0),
     Number(prediction.expectedConcurrentStdDev || CONCURRENT_MIN_STD_DEV),
-    context.alarmSigmaThreshold,
+    scale.alarmExcessThreshold,
   );
 
   return {
     ...prediction,
-    alarmSigmaThreshold: context.alarmSigmaThreshold,
-    elevatedSigmaThreshold: context.elevatedSigmaThreshold,
+    ...scale,
     compositeSignal,
   };
 }
@@ -671,6 +677,13 @@ function buildDashboardPayload({ liveStatus: liveStatusOverride = null } = {}) {
   const concurrentContext = buildConcurrentPredictionContext(rollingHistory);
   const currentModel = computeConcurrentPredictionModel(referenceIso, concurrentCount, concurrentContext);
   const archiveSeries = compactArchiveSeries(getTrailingConcurrentRecords(concurrentContext.records));
+  const scale = {
+    alarmExcessThreshold: currentModel.alarmExcessThreshold,
+    elevatedExcessThreshold: currentModel.alarmExcessThreshold / 2,
+    scaleProvisional: currentModel.scaleProvisional,
+    scaleHistoryDays: Math.floor(currentModel.scaleHistoryDays),
+    scaleHistoryDaysNeeded: SCALE_MIN_HISTORY_DAYS,
+  };
 
   return {
     mode: tracking.configured ? "configured" : "empty",
@@ -686,12 +699,12 @@ function buildDashboardPayload({ liveStatus: liveStatusOverride = null } = {}) {
       concurrentCount,
       baselineMean: currentModel.expectedConcurrentCount,
       baselineStdDev: currentModel.expectedConcurrentStdDev,
+      divergence: currentModel.compositeSignal.excess,
       zScore: currentModel.compositeSignal.sigmaShift,
       gaugeValue: currentModel.compositeSignal.gaugeValue,
       alertLevel: currentModel.compositeSignal.alertLevel,
       emergencyLevel: currentModel.compositeSignal.emergencyLevel,
-      alarmSigmaThreshold: currentModel.alarmSigmaThreshold,
-      elevatedSigmaThreshold: currentModel.elevatedSigmaThreshold,
+      ...scale,
     },
     signals: {
       composite: {
@@ -704,12 +717,12 @@ function buildDashboardPayload({ liveStatus: liveStatusOverride = null } = {}) {
         timeOfDaySampleCount: currentModel.timeOfDaySampleCount,
         timeOfWeekSampleCount: currentModel.timeOfWeekSampleCount,
         timeOfWeekBlendWeight: currentModel.timeOfWeekBlendWeight,
+        divergence: currentModel.compositeSignal.excess,
         sigmaShift: currentModel.compositeSignal.sigmaShift,
         gaugeValue: currentModel.compositeSignal.gaugeValue,
         alertLevel: currentModel.compositeSignal.alertLevel,
         emergencyLevel: currentModel.compositeSignal.emergencyLevel,
-        alarmSigmaThreshold: currentModel.alarmSigmaThreshold,
-        elevatedSigmaThreshold: currentModel.elevatedSigmaThreshold,
+        ...scale,
       },
     },
     liveAircraft: getLiveAircraft(HEATMAP_SOURCE),

@@ -60,7 +60,7 @@ For build modes, downloadable packages and deployment instructions, see the [mai
 
 ## Understand the reading
 
-The local backend uses time-of-day and weekday patterns from up to 28 days of historical samples. It compares an observed concurrent count with the expected count and standard deviation. The configured sigma threshold sets the top band; the lower bands divide that threshold into quarters.
+The local backend uses time-of-day and weekday patterns from up to 28 days of historical samples. It compares an observed count with the expected one. Level 5 means the count is further above expected than at any time in the past year, and Levels 1 to 4 split the range below that into quarters. The scale is marked provisional until there are 90 days of history.
 
 A static deployment displays whatever model values its configured snapshot supplies. Check the source and timestamps before comparing readings across deployments. A successful page load doesn't prove that the underlying data is current.
 
