@@ -12,7 +12,8 @@ import { DataGapCalendar } from './components/DataGapCalendar'
 import { EvidencePacket } from './components/EvidencePacket'
 import { SensitivitySandbox } from './components/SensitivitySandbox'
 import { EMERGENCY_LEVELS, BRAND_ICON_URL } from './lib/constants'
-import { deriveSignal, deriveEmergencyLevel } from './lib/signal.js'
+import { deriveSignal, deriveEmergencyLevel, deriveThreshold } from './lib/signal.js'
+import { describeProvider } from './lib/provider.js'
 import { formatDuration, formatRelative, formatTimestamp } from './lib/format'
 import { buildArchiveHealth, buildSensitivityPreview, decodeArchive } from './lib/archive'
 
@@ -91,6 +92,7 @@ export default function App() {
   const prevLevelRef = useRef(emergencyLevel)
 
   useEffect(() => {
+    if (emergencyLevel === null) return
     document.documentElement.dataset.emergency = String(emergencyLevel)
     if (prevLevelRef.current !== emergencyLevel) {
       const cfg = EMERGENCY_LEVELS.find((l) => l.level === emergencyLevel)
@@ -126,16 +128,17 @@ export default function App() {
     () => buildArchiveHealth({ decodedArchive, liveStatus }),
     [decodedArchive, liveStatus],
   )
-  const productionThreshold = Number(signal?.alarmSigmaThreshold)
-  const productionThresholdValue = Number.isFinite(productionThreshold) && productionThreshold > 0 ? productionThreshold : 7
-  const activeSensitivityThreshold = Number.isFinite(sensitivityThreshold) ? sensitivityThreshold : productionThresholdValue
+  const productionThreshold = useMemo(() => deriveThreshold(signal), [signal])
   const sensitivity = useMemo(
-    () => buildSensitivityPreview({
-      samples: decodedArchive.samples,
-      signal,
-      alarmSigmaThreshold: activeSensitivityThreshold,
-    }),
-    [decodedArchive.samples, signal, activeSensitivityThreshold],
+    () => (productionThreshold
+      ? buildSensitivityPreview({
+          samples: decodedArchive.samples,
+          signal,
+          threshold: sensitivityThreshold ?? productionThreshold.value,
+          unit: productionThreshold.unit,
+        })
+      : null),
+    [decodedArchive.samples, signal, productionThreshold, sensitivityThreshold],
   )
 
   if (IS_EMBED) return <EmbedView data={data} error={error} />
@@ -185,7 +188,7 @@ export default function App() {
   const cohort = data.cohort ?? data.watchlist ?? null
   const airborne = signal?.actualConcurrentCount ?? liveAircraft.length
   const maxSeats = estimateMaxSeats(liveAircraft, airborne)
-  const sourceLabel = liveStatus?.providerLabel ?? 'Source not specified'
+  const provider = describeProvider(liveStatus)
   const staleSample = getStaleSample(liveStatus)
 
   return (
@@ -244,7 +247,7 @@ export default function App() {
 
         {!data.warning && !liveStatus?.latestSampledAt ? (
           <StatusBanner kind="info" title="No recent sweep">
-            The backend polls the newest heatmap every 30 minutes and serves the latest cached sample.
+            The server collects positions every 30 minutes and shows the newest sample it has.
           </StatusBanner>
         ) : null}
 
@@ -260,7 +263,7 @@ export default function App() {
 
         {staleSample ? (
           <StatusBanner kind="warning" title="Stale aircraft sweep">
-            Latest heatmap sample is {formatRelative(staleSample.sampledAt)}.
+            The latest sample is from {formatRelative(staleSample.sampledAt)}.
             {liveStatus?.nextRefreshAt ? ` Next sweep: ${formatTimestamp(liveStatus.nextRefreshAt)}.` : ''}
           </StatusBanner>
         ) : null}
@@ -289,7 +292,7 @@ export default function App() {
         <div className="row row-2-1 details-row">
           <Hero
             emergencyLevel={emergencyLevel}
-            sourceLabel={sourceLabel}
+            provider={provider}
             signal={signal}
             cohort={cohort}
             liveStatus={liveStatus}
@@ -319,7 +322,7 @@ export default function App() {
         <SensitivitySandbox
           preview={sensitivity}
           productionEmergencyLevel={emergencyLevel}
-          productionThreshold={productionThresholdValue}
+          productionThreshold={productionThreshold}
           onThresholdChange={setSensitivityThreshold}
         />
 

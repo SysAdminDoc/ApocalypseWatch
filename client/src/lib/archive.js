@@ -1,4 +1,4 @@
-import { finiteNumber } from './signal.js'
+import { deriveDeviation, finiteNumber, levelForThreshold } from './signal.js'
 
 const HALF_HOUR_MS = 30 * 60 * 1000
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -241,38 +241,34 @@ export function buildArchiveHealth({ decodedArchive, liveStatus, now = Date.now(
   }
 }
 
-export function computeEmergencyLevelForThreshold(sigmaShift, alarmSigmaThreshold) {
-  const threshold = Number(alarmSigmaThreshold)
-  const normalizedSigma = Math.max(0, Number(sigmaShift || 0))
-  if (!Number.isFinite(threshold) || threshold <= 0) return 1
-  if (normalizedSigma >= threshold) return 5
-  return Math.min(4, Math.max(1, Math.floor((normalizedSigma / threshold) * 4) + 1))
+function sampleDeviation(sample, unit) {
+  if (!Number.isFinite(sample.count) || !Number.isFinite(sample.expected)) return null
+  const excess = sample.count - sample.expected
+  if (unit === 'jets') return excess
+  return Number.isFinite(sample.sd) && sample.sd > 0 ? excess / sample.sd : null
 }
 
-export function buildSensitivityPreview({ samples, signal, alarmSigmaThreshold }) {
-  const threshold = Number(alarmSigmaThreshold)
+export function buildSensitivityPreview({ samples, signal, threshold, unit }) {
   const levelCounts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }
-  let peak = { level: 1, sigmaShift: 0, at: null, count: null, expected: null }
+  let peak = { level: 1, deviation: 0, at: null, count: null, expected: null }
 
   for (const sample of samples ?? []) {
-    if (!Number.isFinite(sample.count) || !Number.isFinite(sample.expected) || !Number.isFinite(sample.sd) || sample.sd <= 0) {
-      continue
-    }
-    const sigmaShift = (sample.count - sample.expected) / sample.sd
-    const level = computeEmergencyLevelForThreshold(sigmaShift, threshold)
+    const deviation = sampleDeviation(sample, unit)
+    if (deviation === null) continue
+    const level = levelForThreshold(deviation, threshold)
     levelCounts[level] += 1
-    if (level > peak.level || sigmaShift > peak.sigmaShift) {
-      peak = { level, sigmaShift, at: new Date(sample.t).toISOString(), count: sample.count, expected: sample.expected }
+    if (deviation > peak.deviation) {
+      peak = { level, deviation, at: new Date(sample.t).toISOString(), count: sample.count, expected: sample.expected }
     }
   }
 
-  const currentSigma = Number(signal?.sigmaShift)
-  const currentLevel = computeEmergencyLevelForThreshold(Number.isFinite(currentSigma) ? currentSigma : 0, threshold)
+  const currentDeviation = deriveDeviation(signal, unit)
 
   return {
-    alarmSigmaThreshold: threshold,
-    currentLevel,
-    currentSigmaShift: Number.isFinite(currentSigma) ? currentSigma : null,
+    threshold,
+    unit,
+    currentLevel: levelForThreshold(currentDeviation, threshold),
+    currentDeviation,
     peak,
     levelCounts,
     scoredSamples: Object.values(levelCounts).reduce((total, value) => total + value, 0),

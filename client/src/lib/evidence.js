@@ -1,7 +1,6 @@
 import { DASHBOARD_URL, EMERGENCY_LEVELS } from './constants.js'
-import { finiteNumber } from './signal.js'
-
-
+import { deriveDeviation, deriveThreshold, finiteNumber } from './signal.js'
+import { describeProvider } from './provider.js'
 
 function round(value, digits = 2) {
   const n = finiteNumber(value)
@@ -30,10 +29,12 @@ export function buildEvidencePacket({
   const generatedAt = new Date()
   const trackedCount = finiteNumber(data?.cohort?.trackedCount ?? data?.watchlist?.trackedCount)
   const airborne = finiteNumber(signal?.actualConcurrentCount ?? data?.current?.concurrentCount ?? data?.liveAircraft?.length)
-  const providerLabel = data?.liveStatus?.providerLabel ?? 'ADS-B Exchange'
+  const provider = describeProvider(data?.liveStatus)
+  const threshold = deriveThreshold(signal) ?? deriveThreshold(data?.current)
+  const model = data?.page?.model
 
   return {
-    schema: 'apocalypsewatch.evidence.v1',
+    schema: 'apocalypsewatch.evidence.v2',
     app: 'ApocalypseWatch',
     generatedAt: generatedAt.toISOString(),
     generatedAtLocal: generatedAt.toString(),
@@ -57,8 +58,14 @@ export function buildEvidencePacket({
       liveAircraft: finiteNumber(data?.liveAircraft?.length),
       expectedConcurrent: round(signal?.expectedConcurrentCount ?? data?.current?.baselineMean),
       baselineStdDev: round(signal?.expectedConcurrentStdDev ?? data?.current?.baselineStdDev),
+      aboveExpected: round(deriveDeviation(signal, 'jets')),
       sigmaShift: round(signal?.sigmaShift ?? data?.current?.zScore),
-      alarmSigmaThreshold: round(signal?.alarmSigmaThreshold ?? data?.current?.alarmSigmaThreshold),
+      levelFiveThreshold: threshold ? { value: round(threshold.value), unit: threshold.unit } : null,
+    },
+    model: {
+      name: model?.name ?? signal?.concurrentPredictionModel ?? null,
+      commit: model?.commit ?? null,
+      activeHoliday: signal?.holidayLabel ?? null,
     },
     archive: {
       format: archiveHealth?.format ?? null,
@@ -77,18 +84,19 @@ export function buildEvidencePacket({
     },
     sensitivity: sensitivity
       ? {
-          alarmSigmaThreshold: round(sensitivity.alarmSigmaThreshold, 1),
+          threshold: round(sensitivity.threshold),
+          unit: sensitivity.unit,
           currentLevel: sensitivity.currentLevel,
-          currentSigmaShift: round(sensitivity.currentSigmaShift),
+          currentDeviation: round(sensitivity.currentDeviation),
           peakLevel: sensitivity.peak?.level ?? null,
-          peakSigmaShift: round(sensitivity.peak?.sigmaShift),
+          peakDeviation: round(sensitivity.peak?.deviation),
           peakAt: sensitivity.peak?.at ?? null,
           scoredSamples: sensitivity.scoredSamples,
           levelCounts: sensitivity.levelCounts,
         }
       : null,
     freshness: {
-      provider: providerLabel,
+      provider: provider.name,
       latestSampledAt: data?.liveStatus?.latestSampledAt ?? null,
       lastFetchedAt: lastFetchedAt?.toISOString?.() ?? null,
       lastError: data?.liveStatus?.lastError ?? null,
@@ -96,10 +104,9 @@ export function buildEvidencePacket({
     },
     sources: [
       { label: 'Dashboard snapshot', url: DASHBOARD_URL },
-      { label: 'Provider', name: providerLabel },
-      { label: 'ADS-B Exchange data products', url: 'https://www.adsbexchange.com/data-products/' },
-      { label: 'Airplanes.Live API guide', url: 'https://airplanes.live/api-guide/' },
-      { label: 'ADSB.lol open data', url: 'https://www.adsb.lol/docs/open-data/api/' },
+      { label: 'Data', name: provider.name, url: provider.url },
+      ...(provider.licenseUrl ? [{ label: 'Data license', name: provider.license, url: provider.licenseUrl }] : []),
+      { label: 'Original project', name: 'kylemcdonald/ews', url: 'https://github.com/kylemcdonald/ews' },
     ],
   }
 }
@@ -109,6 +116,8 @@ export function buildEvidenceText(packet) {
   const age = packet.emergency.dataAgeMinutes === null ? 'n/a' : `${packet.emergency.dataAgeMinutes} min`
   const expected = packet.counts.expectedConcurrent === null ? 'n/a' : packet.counts.expectedConcurrent
   const sigma = packet.counts.sigmaShift === null ? 'n/a' : `${packet.counts.sigmaShift} sigma`
+  const threshold = packet.counts.levelFiveThreshold
+  const providerUrl = packet.sources.find((source) => source.label === 'Data')?.url
 
   return [
     `ApocalypseWatch evidence packet generated: ${packet.generatedAt} UTC`,
@@ -119,8 +128,11 @@ export function buildEvidenceText(packet) {
     `Level ${packet.emergency.level}/5: ${packet.emergency.label}`,
     `Reading as of: ${packet.emergency.asOf ?? 'n/a'} (ISO 8601 UTC)`,
     `Airborne tracked jets: ${packet.counts.airborne ?? 'n/a'} of ${packet.counts.tracked ?? 'n/a'}`,
-    `Expected concurrent count: ${expected}; deviation: ${sigma}`,
-    `Data age: ${age}; provider: ${packet.freshness.provider}`,
+    `Expected concurrent count: ${expected}; deviation: ${packet.counts.aboveExpected ?? 'n/a'} jets (${sigma})`,
+    `Level 5 starts at: ${threshold ? `${threshold.value} ${threshold.unit === 'jets' ? 'jets above expected' : 'sigma'}` : 'not supplied by the source'}`,
+    ...(packet.model.name ? [`Model: ${packet.model.name}${packet.model.commit ? ` (${packet.model.commit.slice(0, 7)})` : ''}`] : []),
+    ...(packet.model.activeHoliday ? [`Active holiday window: ${packet.model.activeHoliday}`] : []),
+    `Data age: ${age}; provider: ${packet.freshness.provider}${providerUrl ? ` (${providerUrl})` : ''}`,
     `Archive coverage: ${coveragePct} (${packet.archive.observedSlots}/${packet.archive.expectedSlots} half-hour slots)`,
     `Source: ${packet.sourceUrl}`,
   ].join('\n')

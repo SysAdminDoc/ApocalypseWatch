@@ -4,6 +4,7 @@ import { EMERGENCY_LEVELS } from '../lib/constants'
 import { formatCount, formatRelative, formatSigma, formatTimestamp } from '../lib/format'
 import { FreshnessRibbon } from './FreshnessRibbon'
 import { deriveSignal, deriveEmergencyLevel } from '../lib/signal.js'
+import { describeProvider } from '../lib/provider.js'
 
 export function WallboardView() {
   const { data, lastFetchedAt } = useDashboard()
@@ -12,7 +13,7 @@ export function WallboardView() {
   const [clock, setClock] = useState(() => new Date())
 
   useEffect(() => {
-    document.documentElement.dataset.emergency = String(emergencyLevel)
+    if (emergencyLevel !== null) document.documentElement.dataset.emergency = String(emergencyLevel)
   }, [emergencyLevel])
 
   useEffect(() => {
@@ -22,7 +23,7 @@ export function WallboardView() {
 
   if (!data) {
     return (
-      <div className="wallboard" data-emergency={emergencyLevel}>
+      <div className="wallboard">
         <div className="wallboard-loading">Acquiring signal...</div>
       </div>
     )
@@ -69,7 +70,7 @@ export function WallboardView() {
         <div className="wallboard-metric">
           <span className="wallboard-metric-label">Last sweep</span>
           <span className="wallboard-metric-value">{formatRelative(liveStatus?.latestSampledAt)}</span>
-          <span className="wallboard-metric-sub">{liveStatus?.providerLabel ?? 'ADS-B Exchange'}</span>
+          <span className="wallboard-metric-sub">{describeProvider(liveStatus).name}</span>
         </div>
       </div>
 

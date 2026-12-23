@@ -34,7 +34,7 @@ Before sharing, inspect the packet. It includes the page URL and configured snap
 
 ## Try a different threshold
 
-The sensitivity slider previews a different sigma threshold against the loaded data. It doesn't reconfigure collection, change the provider's model or send a notification. Reset it to return to the production threshold supplied by the snapshot.
+The sensitivity slider previews a different Level 5 threshold against the loaded data, in the unit the snapshot uses. Current snapshots count jets above expected, and older ones use standard deviations. If a snapshot supplies no threshold, the slider is hidden. Moving it doesn't reconfigure collection, change the provider's model or send a notification. Reset it to return to the snapshot's own threshold.
 
 The local server measures how many jets the count is above expected. Level 5 starts at the largest such excess of the past year, and Levels 1 to 4 are equal quarters below it. With under 90 days of history the scale is provisional, and its top never drops below seven standard deviations. A provider's explicitly supplied level stays authoritative in the main dial.
 

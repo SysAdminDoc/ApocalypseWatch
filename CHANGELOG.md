@@ -10,8 +10,13 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 - The local server's Level 5 now means the count is further above expected than at any time in the past year, so it fires about once a year instead of on a self-adjusting sigma threshold. Until there are 90 days of history the scale is marked provisional.
 
+- The sensitivity slider, the gauge's calculation panel and the evidence packet use the threshold the snapshot supplies, in its own unit (jets above expected, or standard deviations). When a snapshot supplies none, the slider is hidden and says why.
+- Evidence packets now include the model's name and version, the active holiday window and the count above expected. The packet format is `apocalypsewatch.evidence.v2`.
+
 ### Fixed
 
+- The page claimed a 7σ alarm threshold that its data source doesn't use, so the slider showed Level 5 readings nobody had raised.
+- The page and evidence packets named ADS-B Exchange for data that came from adsb.fi. They now name and link whoever the snapshot says collected it, and NOTICE carries the original project's MIT license.
 - Readings around midnight UTC no longer borrow history from the wrong day of the week.
 - A single malformed compressed request could shut the server down. It no longer reads request bodies at all, and the affected parser is updated (CVE-2026-111181).
 

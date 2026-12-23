@@ -1,18 +1,30 @@
-import { formatSigma, formatTimestamp } from '../lib/format'
+import { formatDeviation, formatThreshold, formatTimestamp } from '../lib/format'
 
-const MIN_THRESHOLD = 1.5
-const MAX_THRESHOLD = 12
-const STEP = 0.5
+function sliderRange({ value, unit }) {
+  if (unit === 'sigma') return { min: 1.5, max: 12, step: 0.5 }
+  const step = value >= 100 ? 5 : value >= 20 ? 1 : 0.5
+  return { min: Math.max(step, Math.round((value * 0.25) / step) * step), max: Math.round((value * 2) / step) * step, step }
+}
 
 function levelColor(level) {
   return `var(--level-${level})`
 }
 
-function formatThreshold(value) {
-  return Number.isFinite(value) ? `${value.toFixed(1)}σ` : '—'
-}
-
 export function SensitivitySandbox({ preview, productionEmergencyLevel, productionThreshold, onThresholdChange }) {
+  if (!preview) {
+    return (
+      <section className="card sensitivity-card" aria-labelledby="sensitivity-title">
+        <div className="card-header">
+          <div className="card-title" id="sensitivity-title">Sensitivity sandbox</div>
+        </div>
+        <p className="sensitivity-intro">
+          The data source didn&apos;t say what threshold its levels use, so there&apos;s nothing to compare against.
+        </p>
+      </section>
+    )
+  }
+
+  const range = sliderRange(productionThreshold)
   const hasSamples = preview.scoredSamples > 0
   const delta = preview.currentLevel - productionEmergencyLevel
   const deltaLabel = delta === 0 ? 'same as snapshot' : delta > 0 ? `${delta} level${delta === 1 ? '' : 's'} higher` : `${Math.abs(delta)} level${Math.abs(delta) === 1 ? '' : 's'} lower`
@@ -34,27 +46,28 @@ export function SensitivitySandbox({ preview, productionEmergencyLevel, producti
 
       <div className="sensitivity-control">
         <div className="sensitivity-control-head">
-          <label htmlFor="sensitivity-threshold">Alarm threshold</label>
-          <output htmlFor="sensitivity-threshold">{formatThreshold(preview.alarmSigmaThreshold)}</output>
+          <label htmlFor="sensitivity-threshold">Level 5 threshold</label>
+          <output htmlFor="sensitivity-threshold">{formatThreshold({ value: preview.threshold, unit: preview.unit })}</output>
         </div>
         <input
           id="sensitivity-threshold"
           type="range"
-          min={MIN_THRESHOLD}
-          max={MAX_THRESHOLD}
-          step={STEP}
-          value={preview.alarmSigmaThreshold}
+          min={range.min}
+          max={range.max}
+          step={range.step}
+          value={preview.threshold}
+          aria-valuetext={formatThreshold({ value: preview.threshold, unit: preview.unit })}
           onChange={(event) => onThresholdChange(Number(event.target.value))}
           aria-describedby="sensitivity-help"
         />
         <div className="sensitivity-range" aria-hidden="true">
-          <span>{MIN_THRESHOLD.toFixed(1)}σ · more sensitive</span>
-          <span>{MAX_THRESHOLD.toFixed(1)}σ · less sensitive</span>
+          <span>{formatThreshold({ value: range.min, unit: preview.unit })} · more sensitive</span>
+          <span>{formatThreshold({ value: range.max, unit: preview.unit })} · less sensitive</span>
         </div>
         <p id="sensitivity-help" className="sensitivity-help">
-          Lower thresholds escalate sooner. The production threshold is {formatThreshold(productionThreshold)}.
+          Lower thresholds escalate sooner. The snapshot&apos;s own threshold is {formatThreshold(productionThreshold)}{preview.unit === 'jets' ? ' above expected' : ''}.
         </p>
-        <button type="button" className="evidence-action" disabled={preview.alarmSigmaThreshold === productionThreshold} onClick={() => onThresholdChange(null)}>
+        <button type="button" className="evidence-action" disabled={preview.threshold === productionThreshold.value} onClick={() => onThresholdChange(null)}>
           Reset to snapshot threshold
         </button>
       </div>
@@ -63,7 +76,7 @@ export function SensitivitySandbox({ preview, productionEmergencyLevel, producti
         <div className="sensitivity-result sensitivity-result--preview">
           <span>Preview now</span>
           <strong style={{ color: levelColor(preview.currentLevel) }}>Level {preview.currentLevel}</strong>
-          <small>{formatSigma(preview.currentSigmaShift)} · {deltaLabel}</small>
+          <small>{formatDeviation(preview.currentDeviation, preview.unit)} · {deltaLabel}</small>
         </div>
         <div className="sensitivity-result">
           <span>Snapshot dial</span>
@@ -73,7 +86,7 @@ export function SensitivitySandbox({ preview, productionEmergencyLevel, producti
         <div className="sensitivity-result">
           <span>Archive peak</span>
           <strong style={{ color: levelColor(preview.peak.level) }}>Level {preview.peak.level}</strong>
-          <small>{formatSigma(preview.peak.sigmaShift)}{preview.peak.at ? ` · ${formatTimestamp(preview.peak.at)}` : ''}</small>
+          <small>{formatDeviation(preview.peak.deviation, preview.unit)}{preview.peak.at ? ` · ${formatTimestamp(preview.peak.at)}` : ''}</small>
         </div>
       </div>
 

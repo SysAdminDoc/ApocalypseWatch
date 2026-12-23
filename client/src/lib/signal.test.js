@@ -1,13 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { finiteNumber, deriveSignal, deriveEmergencyLevel, isLocalApi, validateDashboard } from './signal.js'
+import { finiteNumber, deriveSignal, deriveEmergencyLevel, deriveThreshold, isLocalApi, validateDashboard } from './signal.js'
 import { buildEvidencePacket, buildEvidenceText } from './evidence.js'
 import { decodeArchive } from './archive.js'
 
 const require = createRequire(import.meta.url)
 const { computeEmergencyLevel, compactArchiveSeries } = require('../../../server/dashboard.js')
 const { getDemoDashboard } = require('../../../server/demo-data.js')
+const snapshot = require('./fixtures/snapshot-2026-12-22.json')
 
 test('missing numeric inputs remain unknown, never zero', () => {
   for (const value of [null, undefined, '', ' ', true, false, NaN, Infinity]) assert.equal(finiteNumber(value), null)
@@ -24,10 +25,30 @@ test('fallback activity levels match the backend at every threshold boundary', (
 
 test('a supplied valid level remains authoritative', () => {
   assert.equal(deriveEmergencyLevel({ emergencyLevel: 4, sigmaShift: 0 }), 4)
-  assert.equal(deriveEmergencyLevel({ sigmaShift: 1.6 }), 1)
-  assert.equal(deriveEmergencyLevel({ sigmaShift: 1.75 }), 2)
-  assert.equal(deriveEmergencyLevel({ sigmaShift: 5.2 }), 3)
-  assert.equal(deriveEmergencyLevel({ sigmaShift: 5.25 }), 4)
+  assert.equal(deriveEmergencyLevel({ emergencyLevel: 4, sigmaShift: 0, alarmSigmaThreshold: 7 }), 4)
+  assert.equal(deriveEmergencyLevel({ sigmaShift: 1.6, alarmSigmaThreshold: 7 }), 1)
+  assert.equal(deriveEmergencyLevel({ sigmaShift: 1.75, alarmSigmaThreshold: 7 }), 2)
+  assert.equal(deriveEmergencyLevel({ sigmaShift: 5.2, alarmSigmaThreshold: 7 }), 3)
+  assert.equal(deriveEmergencyLevel({ sigmaShift: 5.25, alarmSigmaThreshold: 7 }), 4)
+})
+
+test('no threshold is made up when the source supplies none', () => {
+  assert.equal(deriveThreshold({ sigmaShift: 9 }), null)
+  assert.equal(deriveThreshold({ alarmExcessThreshold: 0, alarmSigmaThreshold: '' }), null)
+  assert.equal(deriveEmergencyLevel({ sigmaShift: 9 }), null)
+  const current = { concurrentCount: 40, zScore: 9 }
+  const reading = { current, liveAircraft: [], trends: { archive: [] } }
+  assert.throws(() => validateDashboard(reading), /activity reading/)
+  assert.equal(validateDashboard({ ...reading, current: { ...current, emergencyLevel: 2 } }).current.emergencyLevel, 2)
+})
+
+test('the live snapshot is judged in jets above expected', () => {
+  const signal = deriveSignal(validateDashboard(snapshot))
+  assert.deepEqual(deriveThreshold(signal), { value: 345.11, unit: 'jets' })
+  for (const [excess, level] of [[86.27, 1], [86.28, 2], [172.56, 3], [258.84, 4], [345.1, 4], [345.11, 5]]) {
+    const reading = { ...signal, emergencyLevel: null, actualConcurrentCount: 1000 + excess, expectedConcurrentCount: 1000 }
+    assert.equal(deriveEmergencyLevel(reading), level, `${excess} jets above expected`)
+  }
 })
 
 test('legacy current values retain the configured threshold', () => {

@@ -18,6 +18,17 @@ export function formatSigma(value) {
   return `${sign}${n.toFixed(1)}σ`
 }
 
+export function formatThreshold(threshold) {
+  if (!threshold) return '—'
+  if (threshold.unit === 'sigma') return `${threshold.value.toFixed(1)}σ`
+  return `${threshold.value < 20 ? threshold.value.toFixed(1) : formatCount(threshold.value)} jets`
+}
+
+export function formatDeviation(value, unit) {
+  if (unit === 'sigma' || value === null || value === undefined) return formatSigma(value)
+  return `${value >= 0 ? '+' : '-'}${formatThreshold({ value: Math.abs(value), unit })}`
+}
+
 export function formatTimestamp(value) {
   if (!value) return '—'
   const d = new Date(value)

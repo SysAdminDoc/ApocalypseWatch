@@ -5,9 +5,10 @@ function getDemoDashboard() {
   const expectedConcurrentCount = 5.2;
   const expectedConcurrentStdDev = 0.9;
   const zScore = (currentConcurrentCount - expectedConcurrentCount) / expectedConcurrentStdDev;
-  const alarmSigmaThreshold = 7.0;
-  const elevatedSigmaThreshold = 3.5;
-  const emergencyLevel = zScore >= alarmSigmaThreshold ? 5 : Math.min(4, Math.max(1, Math.floor((Math.max(0, zScore) / alarmSigmaThreshold) * 4) + 1));
+  const divergence = currentConcurrentCount - expectedConcurrentCount;
+  const alarmExcessThreshold = 6;
+  const elevatedExcessThreshold = 3;
+  const emergencyLevel = divergence >= alarmExcessThreshold ? 5 : Math.min(4, Math.max(1, Math.floor((Math.max(0, divergence) / alarmExcessThreshold) * 4) + 1));
   const cohort = {
     configured: false,
     trackedCount: 6,
@@ -42,12 +43,13 @@ function getDemoDashboard() {
       concurrentCount: currentConcurrentCount,
       baselineMean: expectedConcurrentCount,
       baselineStdDev: expectedConcurrentStdDev,
+      divergence,
       zScore,
       gaugeValue: Math.max(0, Math.min(1, 0.5 + 0.25 * zScore)),
       alertLevel: zScore >= 2 ? "alarm" : zScore >= 1 ? "elevated" : "normal",
       emergencyLevel,
-      alarmSigmaThreshold,
-      elevatedSigmaThreshold,
+      alarmExcessThreshold,
+      elevatedExcessThreshold,
     },
     signals: {
       composite: {
@@ -60,12 +62,13 @@ function getDemoDashboard() {
         timeOfDaySampleCount: 28,
         timeOfWeekSampleCount: 4,
         timeOfWeekBlendWeight: 0.67,
+        divergence,
         sigmaShift: zScore,
         gaugeValue: Math.max(0, Math.min(1, 0.5 + 0.25 * zScore)),
         alertLevel: zScore >= 2 ? "alarm" : zScore >= 1 ? "elevated" : "normal",
         emergencyLevel,
-        alarmSigmaThreshold,
-        elevatedSigmaThreshold,
+        alarmExcessThreshold,
+        elevatedExcessThreshold,
       },
     },
     liveAircraft: [

@@ -91,11 +91,12 @@ export function EvidencePacket({ data, signal, emergencyLevel, archiveHealth, se
 
       <div className="evidence-sources">
         <span>Source and references</span>
-        {packet.sources.map((source) => source.url ? (
-          <a key={source.label} href={source.url} target="_blank" rel="noreferrer">{source.label}</a>
-        ) : (
-          <span key={source.label}>{source.label}: {source.name}</span>
-        ))}
+        {packet.sources.map((source) => {
+          const text = source.name ? `${source.label}: ${source.name}` : source.label
+          return source.url
+            ? <a key={source.label} href={source.url} target="_blank" rel="noreferrer">{text}</a>
+            : <span key={source.label}>{text}</span>
+        })}
       </div>
     </section>
   )

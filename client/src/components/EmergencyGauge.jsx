@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { EMERGENCY_LEVELS } from '../lib/constants'
-import { formatCount, formatDelta, formatSigma, formatTimestamp } from '../lib/format'
+import { formatCount, formatDelta, formatSigma, formatThreshold, formatTimestamp } from '../lib/format'
+import { deriveThreshold } from '../lib/signal.js'
 
 const SIZE = 400
 const VIEWBOX_HEIGHT = 360
@@ -23,6 +24,13 @@ function describeArc(startAngle, endAngle, r = RADIUS) {
   return `M ${start.x} ${start.y} A ${r} ${r} 0 ${largeArc} 0 ${end.x} ${end.y}`
 }
 
+function describeBands(threshold) {
+  if (!threshold) return "The source sets the level and didn't say what threshold it uses."
+  const [two, three, four] = [0.25, 0.5, 0.75].map((share) => formatThreshold({ ...threshold, value: threshold.value * share }))
+  const above = threshold.unit === 'jets' ? ' above expected' : ''
+  return `Level 5 starts at ${formatThreshold(threshold)}${above}. Levels 2, 3 and 4 start a quarter, half and three quarters of the way there: ${two}, ${three} and ${four}. A level supplied by the source always wins.`
+}
+
 function SignalProvenance({ signal, asOf, emergencyLevel }) {
   const [open, setOpen] = useState(false)
   if (!signal) return null
@@ -31,7 +39,7 @@ function SignalProvenance({ signal, asOf, emergencyLevel }) {
   const expected = signal.expectedConcurrentCount
   const stddev = signal.expectedConcurrentStdDev
   const sigma = signal.sigmaShift
-  const threshold = signal.alarmSigmaThreshold
+  const threshold = deriveThreshold(signal)
 
   return (
     <details className="provenance" open={open} onToggle={(e) => setOpen(e.target.open)}>
@@ -44,14 +52,16 @@ function SignalProvenance({ signal, asOf, emergencyLevel }) {
             <tr><td>Expected count</td><td>{expected != null ? Number(expected).toFixed(1) : '—'}</td></tr>
             <tr><td>Std deviation</td><td>{stddev != null ? Number(stddev).toFixed(1) : '—'}</td></tr>
             <tr><td>Sigma shift</td><td>{sigma != null ? Number(sigma).toFixed(2) : '—'}</td></tr>
-            <tr><td>Alarm threshold</td><td>{threshold != null ? Number(threshold).toFixed(1) + 'σ' : '—'}</td></tr>
+            <tr><td>Level 5 threshold</td><td>{threshold ? formatThreshold(threshold) : 'Not supplied'}</td></tr>
             <tr><td>Activity level</td><td>{emergencyLevel}/5</td></tr>
           </tbody>
         </table>
-        <p className="provenance-note">
-          The local model divides the alarm threshold into four equal bands. With a 7σ threshold,
-          levels rise at 1.75σ, 3.5σ, 5.25σ and 7σ. A supplied snapshot level remains authoritative.
-        </p>
+        <p className="provenance-note">{describeBands(threshold)}</p>
+        {signal.scaleProvisional ? (
+          <p className="provenance-note">
+            This scale is provisional. It rests on {signal.scaleHistoryDays} of the {signal.scaleHistoryDaysNeeded} days of history it needs.
+          </p>
+        ) : null}
       </div>
     </details>
   )

@@ -1,7 +1,8 @@
-import { EMERGENCY_LEVELS, RSS_URL } from '../lib/constants'
+import { DASHBOARD_URL, EMERGENCY_LEVELS, RSS_URL } from '../lib/constants'
+import { isLocalApi } from '../lib/signal.js'
 import { formatCount, formatRelative, formatSigma } from '../lib/format'
 
-export function Hero({ emergencyLevel, sourceLabel, signal, cohort, liveStatus, demo = false }) {
+export function Hero({ emergencyLevel, provider, signal, cohort, liveStatus, demo = false }) {
   const cfg = EMERGENCY_LEVELS.find((l) => l.level === emergencyLevel) ?? EMERGENCY_LEVELS[0]
   const sampledAt = liveStatus?.latestSampledAt
   const trackedCount = Number(cohort?.trackedCount)
@@ -10,7 +11,7 @@ export function Hero({ emergencyLevel, sourceLabel, signal, cohort, liveStatus, 
     { label: 'Level', value: `${cfg.level}/5`, detail: cfg.label },
     { label: 'Airborne', value: formatCount(signal?.actualConcurrentCount), detail: trackedDetail },
     { label: 'Baseline', value: formatCount(signal?.expectedConcurrentCount), detail: formatSigma(signal?.sigmaShift) },
-    { label: 'Sample', value: sampledAt ? formatRelative(sampledAt) : 'Pending', detail: sourceLabel ?? 'ADS-B Exchange' },
+    { label: 'Sample', value: sampledAt ? formatRelative(sampledAt) : 'Pending', detail: provider.name },
   ]
 
   return (
@@ -18,7 +19,7 @@ export function Hero({ emergencyLevel, sourceLabel, signal, cohort, liveStatus, 
       <div className="hero-copy">
         <span className="hero-eyebrow">
           <span className="pulse" />
-          {demo ? 'Synthetic demo' : 'Latest snapshot'} · {sourceLabel ?? 'Configured provider'}
+          {demo ? 'Synthetic demo' : 'Latest snapshot'} · {provider.name}
         </span>
         <h2 className="hero-title">Read the signal in context.</h2>
         <p className="hero-caption">
@@ -43,7 +44,16 @@ export function Hero({ emergencyLevel, sourceLabel, signal, cohort, liveStatus, 
           <a href="https://github.com/SysAdminDoc/ApocalypseWatch" target="_blank" rel="noreferrer">GitHub</a>
           {RSS_URL ? <><span className="sep">/</span><a href={RSS_URL} target="_blank" rel="noreferrer">RSS</a></> : null}
           <span className="sep">/</span>
-          <span>data: <a href="https://github.com/kylemcdonald/ews" target="_blank" rel="noreferrer">kylemcdonald/ews</a></span>
+          <span>
+            data: {provider.url ? <a href={provider.url} target="_blank" rel="noreferrer">{provider.name}</a> : provider.name}
+            {provider.licenseUrl ? <> (<a href={provider.licenseUrl} target="_blank" rel="noreferrer">{provider.license}</a>)</> : null}
+          </span>
+          {isLocalApi(DASHBOARD_URL) ? null : (
+            <>
+              <span className="sep">/</span>
+              <span>snapshot: <a href="https://github.com/kylemcdonald/ews" target="_blank" rel="noreferrer">kylemcdonald/ews</a></span>
+            </>
+          )}
         </div>
       </div>
       <HeroVisual emergencyLevel={emergencyLevel} signal={signal} />
